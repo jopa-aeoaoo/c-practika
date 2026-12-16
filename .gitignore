@@ -1,5 +1,8 @@
 build/
+bin/
+out.txt
 *.o
+*.d
 *.out
 *.exe
 a.out
