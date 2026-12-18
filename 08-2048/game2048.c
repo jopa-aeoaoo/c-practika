@@ -3,10 +3,11 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
-
+/*Данные*/
 typedef struct { int *h, *s; int c, cap; } History;
 int *alloc_board(int n) { return calloc((size_t)n * n, sizeof(int)); }
 void reverse_row(int *a, int n, int r) {
+/*Повороты поля*/
     for (int c = 0; c < n / 2; c++) {
         int t = a[r * n + c]; a[r * n + c] = a[r * n + n - 1 - c]; a[r * n + n - 1 - c] = t;
     }
@@ -19,6 +20,7 @@ void transpose(int *a, int n) {
 }
 void slide_left(int *line, int n, int *score) {
     int w = 0, m = 0;
+    /*Сдвиг и слияние */
     for (int r = 0; r < n; r++) {
         if (!line[r]) continue;
         if (w > 0 && line[w - 1] == line[r] && !m) {
