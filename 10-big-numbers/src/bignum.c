@@ -1,347 +1,258 @@
-#include "bignum.h"
-
 #include <ctype.h>
-#include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include "bignum.h"
 
-static void bn_trim(BigNum *number)
-{
-    while (number->len > 1 && number->digit[number->len - 1] == 0)
-        number->len--;
-    if (number->len == 1 && number->digit[0] == 0)
-        number->sign = 0;
-}
-
-void bn_init(BigNum *number)
-{
-    if (!number)
-        return;
-    number->sign = 0;
-    number->len = 1;
-    number->digit[0] = 0;
-}
-
-int bn_is_zero(const BigNum *number)
-{
-    return number != NULL && number->sign == 0;
-}
-
-int bn_from_string(const char *text, BigNum *out)
-{
-    if (!text || !out)
-        return -1;
-
-    const unsigned char *p = (const unsigned char *)text;
-    while (*p && isspace(*p))
-        p++;
-
-    int sign = 1;
-    if (*p == '+' || *p == '-') {
-        if (*p == '-')
-            sign = -1;
-        p++;
+/* Убираем ведущие нули. Если получился 0 - знак тоже обнуляем */
+static void trim(BigNum *n) {
+    while (n->len > 1 && n->digit[n->len - 1] == 0) {
+        n->len--;
     }
-
-    const unsigned char *start = p;
-    while (*p && isdigit(*p))
-        p++;
-
-    size_t count = (size_t)(p - start);
-    if (count == 0 || count > BN_MAX_DIGITS)
-        return -1;
-
-    while (*p && isspace(*p))
-        p++;
-    if (*p != '\0')
-        return -1;
-
-    bn_init(out);
-    for (size_t i = 0; i < count; i++)
-        out->digit[i] = (unsigned char)(start[count - 1 - i] - '0');
-    out->len = count;
-    out->sign = sign;
-    bn_trim(out);
-    return 0;
-}
-
-int bn_from_int(long long value, BigNum *out)
-{
-    char buffer[32];
-    int written = snprintf(buffer, sizeof buffer, "%lld", value);
-    if (written < 0 || (size_t)written >= sizeof buffer)
-        return -1;
-    return bn_from_string(buffer, out);
-}
-
-void bn_to_string(const BigNum *number, char *buffer, size_t buffer_size)
-{
-    if (!buffer || buffer_size == 0)
-        return;
-    if (!number) {
-        buffer[0] = '\0';
-        return;
+    if (n->len == 1 && n->digit[0] == 0) {
+        n->sign = 0;
     }
-
-    size_t pos = 0;
-    if (number->sign < 0 && pos + 1 < buffer_size)
-        buffer[pos++] = '-';
-
-    for (size_t i = number->len; i > 0 && pos + 1 < buffer_size; i--)
-        buffer[pos++] = (char)('0' + number->digit[i - 1]);
-
-    buffer[pos] = '\0';
 }
 
-int bn_cmp_abs(const BigNum *a, const BigNum *b)
-{
-    if (a->len != b->len)
+/* Сравниваем числа без учёта знака: -1 (a меньше), 0 (равны), 1 (a больше) */
+static int cmp_abs(const BigNum *a, const BigNum *b) {
+    if (a->len != b->len) {
         return a->len < b->len ? -1 : 1;
-
-    for (size_t i = a->len; i > 0; i--) {
-        if (a->digit[i - 1] != b->digit[i - 1])
-            return a->digit[i - 1] < b->digit[i - 1] ? -1 : 1;
+    }
+    for (int i = a->len - 1; i >= 0; i--) {
+        if (a->digit[i] != b->digit[i]) {
+            return a->digit[i] < b->digit[i] ? -1 : 1;
+        }
     }
     return 0;
 }
 
-int bn_cmp(const BigNum *a, const BigNum *b)
-{
-    if (a->sign != b->sign)
-        return a->sign < b->sign ? -1 : 1;
-    if (a->sign == 0)
+/* Строка -> число. Можно со знаком + или -, остальное только цифры */
+int bn_from_string(const char *s, BigNum *n) {
+    int sign = 1;
+    int start = 0;
+
+    if (s[0] == '-' || s[0] == '+') {
+        if (s[0] == '-') {
+            sign = -1;
+        }
+        start = 1;
+    }
+
+    int count = (int)strlen(s) - start;
+    if (count < 1 || count > MAX_DIGITS) {
         return 0;
-    if (a->sign > 0)
-        return bn_cmp_abs(a, b);
-    return -bn_cmp_abs(a, b);
+    }
+    for (int i = start; s[i] != '\0'; i++) {
+        if (!isdigit((unsigned char)s[i])) {
+            return 0;
+        }
+    }
+
+    /* последний символ строки - это единицы */
+    for (int i = 0; i < count; i++) {
+        n->digit[i] = s[start + count - 1 - i] - '0';
+    }
+    n->len = count;
+    n->sign = sign;
+    trim(n);
+    return 1;
 }
 
-static int bn_add_abs(const BigNum *a, const BigNum *b, BigNum *out)
-{
-    BigNum result;
-    bn_init(&result);
+int bn_from_int(int x, BigNum *n) {
+    char buf[20];
+    sprintf(buf, "%d", x);
+    return bn_from_string(buf, n);
+}
 
-    size_t max_len = a->len > b->len ? a->len : b->len;
+/* Число -> строка. buf должен быть не меньше MAX_DIGITS + 2 */
+void bn_to_string(const BigNum *n, char *buf) {
+    int pos = 0;
+    if (n->sign < 0) {
+        buf[pos++] = '-';
+    }
+    for (int i = n->len - 1; i >= 0; i--) {
+        buf[pos++] = '0' + n->digit[i];
+    }
+    buf[pos] = '\0';
+}
+
+/* Сложение столбиком, знаки не учитываем */
+static int add_abs(const BigNum *a, const BigNum *b, BigNum *res) {
+    int max = a->len > b->len ? a->len : b->len;
     int carry = 0;
 
-    for (size_t i = 0; i < max_len; i++) {
+    for (int i = 0; i < max; i++) {
         int sum = carry;
-        if (i < a->len)
+        if (i < a->len) {
             sum += a->digit[i];
-        if (i < b->len)
+        }
+        if (i < b->len) {
             sum += b->digit[i];
-        result.digit[i] = (unsigned char)(sum % 10);
+        }
+        res->digit[i] = sum % 10;
         carry = sum / 10;
     }
 
-    result.len = max_len;
+    res->len = max;
     if (carry) {
-        if (result.len >= BN_MAX_DIGITS)
-            return -1;
-        result.digit[result.len++] = (unsigned char)carry;
+        if (max == MAX_DIGITS) {
+            return 0;
+        }
+        res->digit[max] = carry;
+        res->len++;
     }
-
-    result.sign = 1;
-    bn_trim(&result);
-    *out = result;
-    return 0;
+    res->sign = 1;
+    return 1;
 }
 
-static int bn_sub_abs(const BigNum *a, const BigNum *b, BigNum *out)
-{
-    BigNum result;
-    bn_init(&result);
-
+/* Вычитание столбиком, знаки не учитываем. Модуль a должен быть >= модуля b */
+static void sub_abs(const BigNum *a, const BigNum *b, BigNum *res) {
     int borrow = 0;
-    for (size_t i = 0; i < a->len; i++) {
+
+    for (int i = 0; i < a->len; i++) {
         int diff = a->digit[i] - borrow;
-        if (i < b->len)
+        if (i < b->len) {
             diff -= b->digit[i];
+        }
         if (diff < 0) {
             diff += 10;
             borrow = 1;
         } else {
             borrow = 0;
         }
-        result.digit[i] = (unsigned char)diff;
+        res->digit[i] = diff;
     }
 
-    result.len = a->len;
-    result.sign = 1;
-    bn_trim(&result);
-    *out = result;
-    return 0;
+    res->len = a->len;
+    res->sign = 1;
+    trim(res);
 }
 
-int bn_add(const BigNum *a, const BigNum *b, BigNum *out)
-{
-    if (!a || !b || !out)
-        return -1;
+int bn_add(const BigNum *a, const BigNum *b, BigNum *res) {
     if (a->sign == 0) {
-        *out = *b;
-        return 0;
+        *res = *b;
+        return 1;
     }
     if (b->sign == 0) {
-        *out = *a;
-        return 0;
+        *res = *a;
+        return 1;
     }
 
+    /* одинаковые знаки - просто складываем, знак остаётся */
     if (a->sign == b->sign) {
-        if (bn_add_abs(a, b, out) != 0)
-            return -1;
-        out->sign = a->sign;
-        return 0;
+        if (!add_abs(a, b, res)) {
+            return 0;
+        }
+        res->sign = a->sign;
+        return 1;
     }
 
-    int cmp = bn_cmp_abs(a, b);
-    if (cmp == 0) {
-        bn_init(out);
-        return 0;
+    /* разные знаки - из большего модуля вычитаем меньший */
+    int c = cmp_abs(a, b);
+    if (c == 0) {
+        return bn_from_int(0, res);
     }
-    if (cmp > 0) {
-        bn_sub_abs(a, b, out);
-        out->sign = a->sign;
+    if (c > 0) {
+        sub_abs(a, b, res);
+        res->sign = a->sign;
     } else {
-        bn_sub_abs(b, a, out);
-        out->sign = b->sign;
+        sub_abs(b, a, res);
+        res->sign = b->sign;
     }
-    return 0;
+    return 1;
 }
 
-int bn_sub(const BigNum *a, const BigNum *b, BigNum *out)
-{
-    if (!a || !b || !out)
-        return -1;
-
-    BigNum negated = *b;
-    negated.sign = -negated.sign;
-    return bn_add(a, &negated, out);
+/* a - b то же самое, что a + (-b) */
+int bn_sub(const BigNum *a, const BigNum *b, BigNum *res) {
+    BigNum minus_b = *b;
+    minus_b.sign = -minus_b.sign;
+    return bn_add(a, &minus_b, res);
 }
 
-int bn_mul(const BigNum *a, const BigNum *b, BigNum *out)
-{
-    if (!a || !b || !out)
-        return -1;
-    if (a->sign == 0 || b->sign == 0) {
-        bn_init(out);
+/* Умножение столбиком */
+int bn_mul(const BigNum *a, const BigNum *b, BigNum *res) {
+    int len = a->len + b->len;
+    if (len > MAX_DIGITS) {
         return 0;
     }
-    if (a->len + b->len > BN_MAX_DIGITS)
-        return -1;
 
-    BigNum result;
-    size_t result_len = a->len + b->len;
-    memset(result.digit, 0, result_len * sizeof result.digit[0]);
-    result.len = result_len;
-    result.sign = 1;
+    BigNum r;
+    for (int i = 0; i < len; i++) {
+        r.digit[i] = 0;
+    }
 
-    for (size_t i = 0; i < a->len; i++) {
-        unsigned carry = 0;
-        for (size_t j = 0; j < b->len; j++) {
-            unsigned current = result.digit[i + j]
-                             + (unsigned)a->digit[i] * (unsigned)b->digit[j]
-                             + carry;
-            result.digit[i + j] = (unsigned char)(current % 10);
-            carry = current / 10;
-        }
-
-        size_t k = i + b->len;
-        while (carry) {
-            if (k >= result.len)
-                return -1;
-            unsigned current = result.digit[k] + carry;
-            result.digit[k] = (unsigned char)(current % 10);
-            carry = current / 10;
-            k++;
+    /* цифра a[i] * цифра b[j] попадает в разряд i + j */
+    for (int i = 0; i < a->len; i++) {
+        for (int j = 0; j < b->len; j++) {
+            r.digit[i + j] += a->digit[i] * b->digit[j];
         }
     }
 
-    bn_trim(&result);
-    result.sign = a->sign * b->sign;
-    *out = result;
-    return 0;
-}
-
-int bn_div_small(const BigNum *a, long long divisor,
-                 BigNum *quotient, long long *remainder)
-{
-    if (!a || !quotient || !remainder || divisor == 0)
-        return -1;
-
-    unsigned long long d;
-    if (divisor < 0)
-        d = (unsigned long long)(-(divisor + 1)) + 1ULL;
-    else
-        d = (unsigned long long)divisor;
-
-    if (d > (unsigned long long)INT_MAX)
-        return -1;
-
-    BigNum result;
-    bn_init(&result);
-
-    unsigned long long rest = 0;
-    for (size_t i = a->len; i > 0; i--) {
-        rest = rest * 10 + a->digit[i - 1];
-        result.digit[i - 1] = (unsigned char)(rest / d);
-        rest %= d;
+    /* переносим десятки в следующий разряд */
+    for (int i = 0; i < len - 1; i++) {
+        r.digit[i + 1] += r.digit[i] / 10;
+        r.digit[i] %= 10;
     }
 
-    result.len = a->len;
-    result.sign = a->sign * (divisor < 0 ? -1 : 1);
-    bn_trim(&result);
-
-    *quotient = result;
-    *remainder = a->sign < 0 ? -(long long)rest : (long long)rest;
-    return 0;
+    r.len = len;
+    r.sign = a->sign * b->sign;
+    trim(&r);
+    *res = r;
+    return 1;
 }
 
-int bn_factorial(int n, BigNum *out)
-{
-    if (!out || n < 0 || n > 100)
-        return -1;
+/* Деление на короткое число. q - частное, rest - остаток (знак как у a) */
+int bn_div_small(const BigNum *a, int d, BigNum *q, int *rest) {
+    if (d == 0) {
+        return 0;
+    }
+    int abs_d = d < 0 ? -d : d;
 
-    BigNum result;
-    if (bn_from_int(1, &result) != 0)
-        return -1;
+    BigNum r = *a;
+    long long cur = 0;
 
+    /* идём от старших цифр к младшим */
+    for (int i = a->len - 1; i >= 0; i--) {
+        cur = cur * 10 + a->digit[i];
+        r.digit[i] = (int)(cur / abs_d);
+        cur = cur % abs_d;
+    }
+
+    r.sign = a->sign * (d < 0 ? -1 : 1);
+    trim(&r);
+    *q = r;
+    *rest = a->sign < 0 ? -(int)cur : (int)cur;
+    return 1;
+}
+
+int bn_factorial(int n, BigNum *res) {
+    if (n < 0 || n > 100) {
+        return 0;
+    }
+    bn_from_int(1, res);
     for (int i = 2; i <= n; i++) {
-        BigNum factor;
-        BigNum next;
-        if (bn_from_int(i, &factor) != 0)
-            return -1;
-        if (bn_mul(&result, &factor, &next) != 0)
-            return -1;
-        result = next;
+        BigNum f;
+        bn_from_int(i, &f);
+        if (!bn_mul(res, &f, res)) {
+            return 0;
+        }
     }
-
-    *out = result;
-    return 0;
+    return 1;
 }
 
-int bn_fibonacci(int n, BigNum *out)
-{
-    if (!out || n < 0 || n > 1000)
-        return -1;
-
-    BigNum previous;
-    BigNum current;
-    if (bn_from_int(0, &previous) != 0 || bn_from_int(1, &current) != 0)
-        return -1;
-
-    if (n == 0) {
-        *out = previous;
+/* F(0) = 0, F(1) = 1, дальше каждое число - сумма двух предыдущих */
+int bn_fibonacci(int n, BigNum *res) {
+    if (n < 0 || n > 1000) {
         return 0;
     }
-
-    for (int i = 1; i < n; i++) {
-        BigNum next;
-        if (bn_add(&previous, &current, &next) != 0)
-            return -1;
-        previous = current;
-        current = next;
+    BigNum a, b, c;
+    bn_from_int(0, &a);
+    bn_from_int(1, &b);
+    for (int i = 0; i < n; i++) {
+        bn_add(&a, &b, &c);
+        a = b;
+        b = c;
     }
-
-    *out = current;
-    return 0;
+    *res = a;
+    return 1;
 }
