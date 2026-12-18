@@ -1,4 +1,4 @@
-* ===== Блок 1. Библиотеки ===== */
+/* ===== Блок 1. Библиотеки ===== */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
